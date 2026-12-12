@@ -17,9 +17,9 @@ void Look::apply (const Theme& t)
     setColour (juce::TextButton::buttonOnColourId, accent);
     setColour (juce::TextButton::textColourOffId, text);
     setColour (juce::TextButton::textColourOnId, juce::Colours::white);
-    if (&t == &themes[0]) // tricolor: botones activos en verde
+    if (t.on != 0) // tricolor: botones activos con su propio color
     {
-        setColour (juce::TextButton::buttonOnColourId, C (0xff86e086));
+        setColour (juce::TextButton::buttonOnColourId, C (t.on));
         setColour (juce::TextButton::textColourOnId, text);
     }
     setColour (juce::ComboBox::backgroundColourId, C (t.screen));
@@ -102,7 +102,7 @@ void Look::drawButtonBackground (juce::Graphics& g, juce::Button& b, const juce:
     g.drawRoundedRectangle (r, 6.0f, 1.0f);
 }
 
-ClipperEditor::ClipperEditor (ClipperProcessor& p) : AudioProcessorEditor (p), proc (p)
+ClipperPanel::ClipperPanel (ClipperProcessor& p) : proc (p)
 {
     setLookAndFeel (&look);
 
@@ -190,15 +190,33 @@ ClipperEditor::ClipperEditor (ClipperProcessor& p) : AudioProcessorEditor (p), p
             knobs[ceiling].slider.setValue (s.getValue(), juce::sendNotificationSync);
     };
 
+    zoom.setTooltip (juce::String::fromUTF8 ("Tamaño de la ventana (también puedes arrastrar la esquina)"));
+    zoom.onClick = [this]
+    {
+        juce::PopupMenu menu;
+        menu.setLookAndFeel (&look);
+        for (int percent : { 75, 100, 125, 150, 175, 200 })
+            menu.addItem (percent, juce::String (percent) + "%");
+        menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (zoom),
+                            [safe = juce::Component::SafePointer<ClipperPanel> (this)] (int percent)
+                            {
+                                if (safe != nullptr && percent > 0)
+                                    if (auto* editor = safe->findParentComponentOfClass<ClipperEditor>())
+                                        editor->setScale (percent);
+                            });
+    };
+    zoom.setButtonText ("100%");
+    addAndMakeVisible (zoom);
+
     setSize (960, 660);
     setTheme (proc.apvts.state.getProperty ("theme", 0));
     refresh();
     startTimerHz (30);
 }
 
-ClipperEditor::~ClipperEditor() { setLookAndFeel (nullptr); }
+ClipperPanel::~ClipperPanel() { setLookAndFeel (nullptr); }
 
-void ClipperEditor::setTheme (int i)
+void ClipperPanel::setTheme (int i)
 {
     themeIndex = juce::jlimit (0, (int) themes.size() - 1, i);
     proc.apvts.state.setProperty ("theme", themeIndex, nullptr);
@@ -207,7 +225,7 @@ void ClipperEditor::setTheme (int i)
     repaint();
 }
 
-void ClipperEditor::refresh()
+void ClipperPanel::refresh()
 {
     const bool on = value ("drums") > 0.5f;
     for (int i : { (int) transient, (int) sustain, (int) attack, (int) release, (int) sens, (int) drummix })
@@ -226,11 +244,13 @@ void ClipperEditor::refresh()
         knobs[clip].slider.setValue (value ("ceiling"), juce::sendNotificationSync);
 }
 
-void ClipperEditor::timerCallback()
+void ClipperPanel::timerCallback()
 {
     const int saved = proc.apvts.state.getProperty ("theme", 0);
     if (saved != themeIndex) setTheme (saved);
     refresh();
+    if (auto* editor = findParentComponentOfClass<ClipperEditor>())
+        zoom.setButtonText (juce::String (juce::roundToInt (editor->getWidth() / 9.6)) + "%");
 
     const auto rd = proc.scopeFifo.read (proc.scopeFifo.getNumReady());
     auto add = [this] (int start, int count)
@@ -266,17 +286,17 @@ static void card (juce::Graphics& g, juce::Rectangle<float> r, const Theme& t)
     g.drawRoundedRectangle (r.reduced (0.6f), 9.5f, 1.0f);
 }
 
-void ClipperEditor::paint (juce::Graphics& g)
+void ClipperPanel::paint (juce::Graphics& g)
 {
     const auto& t = look.theme();
     const C bg (t.bg), text (t.text), accent (t.accent);
     g.setGradientFill ({ bg.brighter (0.1f), 0, 0, bg.darker (0.08f), 0, (float) getHeight(), false });
     g.fillAll();
-    if (themeIndex == 0) // franjas verde, amarilla y celeste
+    if (t.header != 0) // tres franjas
     {
-        g.setColour (C (0xff77e077));
+        g.setColour (C (t.header));
         g.fillRect (0, 0, getWidth(), 62);
-        g.setColour (C (0xff7fbfff));
+        g.setColour (C (t.bottom));
         g.fillRect (0, 411, getWidth(), getHeight() - 411);
     }
 
@@ -291,15 +311,15 @@ void ClipperEditor::paint (juce::Graphics& g)
         const auto r = swatches[i].getBounds().toFloat().reduced (5.0f);
         g.setColour (C (themes[i].bg));
         g.fillEllipse (r);
-        if (i == 0)
+        if (themes[i].header != 0)
         {
             juce::Graphics::ScopedSaveState state (g);
             juce::Path clipPath;
             clipPath.addEllipse (r);
             g.reduceClipRegion (clipPath);
-            g.setColour (C (0xff77e077));
+            g.setColour (C (themes[i].header));
             g.fillRect (r.withHeight (r.getHeight() / 3.0f));
-            g.setColour (C (0xff7fbfff));
+            g.setColour (C (themes[i].bottom));
             g.fillRect (r.withTrimmedTop (r.getHeight() * 2.0f / 3.0f));
         }
         const bool on = (int) i == themeIndex;
@@ -350,7 +370,7 @@ void ClipperEditor::paint (juce::Graphics& g)
     {
         g.setColour (text.withAlpha (0.35f));
         g.setFont (juce::FontOptions (20.0f, juce::Font::bold));
-        g.drawText ("SIN SEÑAL", s.withHeight (s.getHeight() * 0.8f).toNearestInt(), juce::Justification::centred);
+        g.drawText (juce::String::fromUTF8 ("SIN SEÑAL"), s.withHeight (s.getHeight() * 0.8f).toNearestInt(), juce::Justification::centred);
     }
 
     // Curva de transferencia (incluye el Ceiling).
@@ -420,7 +440,7 @@ void ClipperEditor::paint (juce::Graphics& g)
     g.drawText ("SCOPE SPEED", 300, 610, 90, 30, juce::Justification::centredLeft);
 }
 
-void ClipperEditor::resized()
+void ClipperPanel::resized()
 {
     auto knob = [this] (int i, int x, int y, int w, int h)
     {
@@ -428,8 +448,9 @@ void ClipperEditor::resized()
         knobs[(size_t) i].slider.setBounds (x, y + 16, w, h - 16);
     };
 
-    for (int i = 0; i < 7; ++i)
+    for (int i = 0; i < 9; ++i)
         swatches[(size_t) i].setBounds (258 + i * 34, 18, 32, 32);
+    zoom.setBounds (568, 18, 66, 34);
     toggles[1].button.setBounds (640, 18, 94, 34);
     toggles[2].button.setBounds (742, 18, 94, 34);
     toggles[3].button.setBounds (844, 18, 96, 34);
@@ -458,4 +479,28 @@ void ClipperEditor::resized()
     os.setBounds (108, 612, 150, 26);
     speed.setBounds (390, 613, 150, 24);
     resetButton.setBounds (700, 609, 114, 32);
+}
+
+ClipperEditor::ClipperEditor (ClipperProcessor& p) : AudioProcessorEditor (p), proc (p), panel (p)
+{
+    addAndMakeVisible (panel);
+    // Se lee antes de fijar límites: al fijarlos la ventana ya cambia de tamaño.
+    const int width = juce::jlimit (720, 1920, (int) proc.apvts.state.getProperty ("width", 960));
+    setResizable (true, true);
+    getConstrainer()->setFixedAspectRatio (960.0 / 660.0);
+    setResizeLimits (720, 495, 1920, 1320);
+    // Por defecto 100 %; si se cambia, se recuerda con el proyecto.
+    setSize (width, juce::roundToInt (width * 660.0 / 960.0));
+}
+
+void ClipperEditor::setScale (int percent)
+{
+    setSize (juce::roundToInt (9.6 * percent), juce::roundToInt (6.6 * percent));
+}
+
+void ClipperEditor::resized()
+{
+    panel.setTransform (juce::AffineTransform::scale ((float) getWidth() / 960.0f));
+    panel.setBounds (0, 0, 960, 660);
+    proc.apvts.state.setProperty ("width", getWidth(), nullptr);
 }
