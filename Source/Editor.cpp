@@ -197,8 +197,9 @@ ClipperPanel::ClipperPanel (ClipperProcessor& p) : proc (p)
         menu.setLookAndFeel (&look);
         for (int percent : { 75, 100, 125, 150, 175, 200 })
             menu.addItem (percent, juce::String (percent) + "%");
+        juce::Component::SafePointer<ClipperPanel> safe (this);
         menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (zoom),
-                            [safe = juce::Component::SafePointer<ClipperPanel> (this)] (int percent)
+                            [safe] (int percent)
                             {
                                 if (safe != nullptr && percent > 0)
                                     if (auto* editor = safe->findParentComponentOfClass<ClipperEditor>())
