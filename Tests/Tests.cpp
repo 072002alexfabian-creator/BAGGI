@@ -159,6 +159,15 @@ int main (int argc, char** argv)
         check (result[1] < result[0] - 3.0, "antialiasing sin latencia");
     }
 
+    {
+        ClipperProcessor p;
+        std::unique_ptr<juce::AudioProcessorEditor> ed (p.createEditor());
+        check (ed->getWidth() == 960 && ed->getHeight() == 660, "100 % por defecto");
+        check (ed->isResizable(), "reescalable");
+        static_cast<ClipperEditor*> (ed.get())->setScale (150);
+        check (ed->getWidth() == 1440 && ed->getHeight() == 990, "escala 150 %");
+    }
+
     if (argc > 1) // captura de la interfaz
     {
         ClipperProcessor p;
